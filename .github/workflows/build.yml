@@ -11,7 +11,7 @@ jobs:
     steps:
       - name: 1) 拉取本工程的源码层（板级定义 + usermods + 应用）
         run: |
-          curl -fL -o src.tar.gz "https://aka.doubaocdn.com/s/PTrA2APrsS"
+          curl -fL -o src.tar.gz "https://aka.doubaocdn.com/s/yiBITEoM0t"
           mkdir -p proj
           tar xzf src.tar.gz -C proj
           ls -la proj
