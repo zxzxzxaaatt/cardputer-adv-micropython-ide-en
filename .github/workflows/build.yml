@@ -1,35 +1,28 @@
 name: build-cardputer-adv-firmware
-
 on:
   push:
     branches: [ main ]
   workflow_dispatch:
-
 permissions:
   contents: write
-
 jobs:
   build:
     runs-on: ubuntu-22.04
-
     steps:
       - name: 1) 拉取本工程的源码层（板级定义 + usermods + 应用）
         run: |
-          curl -fL -o src.tar.gz "https://aka.doubaocdn.com/s/JaTkzlzFDu"
+          curl -fL -o src.tar.gz "https://aka.doubaocdn.com/s/PTrA2APrsS"
           mkdir -p proj
           tar xzf src.tar.gz -C proj
           ls -la proj
-
       - name: 2) 拉取 MicroPython v1.29.0
         run: |
           git clone --depth 1 -b v1.29.0 --recursive https://github.com/micropython/micropython.git proj/micropython
-
       - name: 3) 安装 ESP-IDF v5.4.2 与 esp32s3 工具链
         run: |
           git clone -b v5.4.2 --depth 1 --recursive https://github.com/espressif/esp-idf.git "$HOME/esp-idf"
           cd "$HOME/esp-idf"
           ./install.sh esp32s3
-
       - name: 4) 编译固件
         run: |
           . "$HOME/esp-idf/export.sh"
@@ -40,7 +33,6 @@ jobs:
             -D MICROPY_ROM_TEXT_COMPRESSION=OFF \
             -D USER_C_MODULES="$GITHUB_WORKSPACE/proj/usermods/allmods/micropython.cmake" \
             build
-
       - name: 5) 合并成 0x0 整片镜像
         run: |
           . "$HOME/esp-idf/export.sh"
@@ -51,7 +43,6 @@ jobs:
             0x8000 partition_table/partition-table.bin \
             0x10000 micropython.bin
           ls -l firmware_merged_0x0.bin micropython.bin
-
       - name: 6) 上传构建产物
         uses: actions/upload-artifact@v4
         with:
@@ -59,7 +50,6 @@ jobs:
           path: |
             proj/micropython/ports/esp32/build_en/firmware_merged_0x0.bin
             proj/micropython/ports/esp32/build_en/micropython.bin
-
       - name: 7) 发布到 Release
         uses: softprops/action-gh-release@v2
         with:
