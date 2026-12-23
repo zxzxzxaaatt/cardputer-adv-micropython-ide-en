@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   build:
@@ -22,64 +23,54 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Fetch XiaoZhi v2.6.0 source
+        shell: bash
         run: |
-          set -e
+          set -eo pipefail
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          curl -sSL -o /tmp/xz.tar.gz https://codeload.github.com/78/xiaozhi-esp32/tar.gz/refs/tags/v2.6.0
+          python3 - <<'PY'
+          import urllib.request
+          urllib.request.urlretrieve(
+              'https://codeload.github.com/78/xiaozhi-esp32/tar.gz/refs/tags/v2.6.0', '/tmp/xz.tar.gz')
+          urllib.request.urlretrieve(
+              'https://aka.doubaocdn.com/s/rgL2V8OsFY', '/tmp/board.cc')
+          urllib.request.urlretrieve(
+              'https://aka.doubaocdn.com/s/5BOA9tPsi3', '/tmp/patch_mcp.py')
+          print('downloads ok')
+          PY
           mkdir -p "$RUNNER_TEMP/xz"
           tar xzf /tmp/xz.tar.gz -C "$RUNNER_TEMP/xz"
           test -d "$RUNNER_TEMP/xz/xiaozhi-esp32-2.6.0/main"
           echo "SRC=$RUNNER_TEMP/xz/xiaozhi-esp32-2.6.0" >> "$GITHUB_ENV"
 
       - name: Apply patches
+        shell: bash
         run: |
-          set -e
-          curl -sSL -o /tmp/board.cc https://aka.doubaocdn.com/s/rgL2V8OsFY
-          curl -sSL -o /tmp/patch_mcp.py https://aka.doubaocdn.com/s/5BOA9tPsi3
+          set -eo pipefail 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"
           cp /tmp/board.cc "$SRC/main/boards/m5stack/cardputer-adv/m5stack_cardputer_adv.cc"
-          python /tmp/patch_mcp.py "$SRC/main/mcp_server.cc"
-          echo "--- remaining AddUserOnlyTool calls in core: ---"
+          python3 /tmp/patch_mcp.py "$SRC/main/mcp_server.cc"
+          echo '--- remaining AddUserOnlyTool calls in core (expect 1: the function definition) ---'
           grep -c 'AddUserOnlyTool(' "$SRC/main/mcp_server.cc" || true
-          echo "--- sdcard tool registrations: ---"
+          echo '--- sdcard tool registrations (expect 14 = 7 names x2 in AddTool lines) ---'
           grep -c 'self.sdcard' "$SRC/main/boards/m5stack/cardputer-adv/m5stack_cardputer_adv.cc"
 
       - name: Build firmware (en-US)
         shell: bash
         run: |
-          set -e
+          set -eo pipefail
           cd "$SRC"
           . "$IDF_PATH/export.sh"
-          python scripts/build.py m5stack/cardputer-adv --name m5stack-cardputer-adv --language en-US
+          python scripts/build.py m5stack/cardputer-adv --name m5stack-cardputer-adv --language en-US 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"
           cp build/merged-binary.bin "$GITHUB_WORKSPACE/xiaozhi-adv-sd-alltools-en.bin"
+          ls -l "$GITHUB_WORKSPACE/xiaozhi-adv-sd-alltools-en.bin"
 
-      - name: Build firmware (zh-CN, optional)
+      - name: Checksum (en)
         shell: bash
-        continue-on-error: true
-        run: |
-          set -e
-          cd "$SRC"
-          . "$IDF_PATH/export.sh"
-          idf.py fullclean
-          python scripts/build.py m5stack/cardputer-adv --name m5stack-cardputer-adv --language zh-CN
-          cp build/merged-binary.bin "$GITHUB_WORKSPACE/xiaozhi-adv-sd-alltools-zh.bin"
-
-      - name: Sizes and checksums
         run: |
           cd "$GITHUB_WORKSPACE"
-          ls -l *.bin || true
-          sha256sum *.bin > SHA256SUMS.txt || true
-          cat SHA256SUMS.txt
+          sha256sum xiaozhi-adv-sd-alltools-en.bin > SHA256SUMS-en.txt
+          cat SHA256SUMS-en.txt
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: xiaozhi-adv-sd-alltools
-          path: |
-            *.bin
-            SHA256SUMS.txt
-          if-no-files-found: error
-
-      - name: Publish release
+      - name: Publish release (en)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: xiaozhi-adv-sd-alltools
@@ -87,11 +78,56 @@ jobs:
           body: |
             XiaoZhi v2.6.0 for M5Stack Cardputer ADV (ESP32-S3FN8, 8MB flash, no PSRAM).
 
-            - All 12 built-in MCP tools are model-visible (the 7 user-only tools were promoted to AddTool).
-            - 7 added microSD tools (CS12 / MOSI14 / CLK40 / MISO39): self.sdcard.info, list, read, write, mkdir, delete, move. Read and write are both open.
+            - All 12 built-in MCP tools are model-visible (the 7 user-only ones were promoted to AddTool).
+            - 7 added microSD tools (CS12 / MOSI14 / CLK40 / MISO39): self.sdcard.info, list, read, write, mkdir, delete, move.
 
             Flash the merged bin at address 0x0.
           files: |
             xiaozhi-adv-sd-alltools-en.bin
-            SHA256SUMS.txt
+            SHA256SUMS-en.txt
           overwrite_files: true
+
+      - name: Build firmware (zh-CN, optional)
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -eo pipefail
+          cd "$SRC"
+          . "$IDF_PATH/export.sh"
+          idf.py fullclean
+          python scripts/build.py m5stack/cardputer-adv --name m5stack-cardputer-adv --language zh-CN 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"
+          cp build/merged-binary.bin "$GITHUB_WORKSPACE/xiaozhi-adv-sd-alltools-zh.bin"
+
+      - name: Publish zh asset (optional)
+        if: ${{ hashFiles('xiaozhi-adv-sd-alltools-zh.bin') != '' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: xiaozhi-adv-sd-alltools
+          files: xiaozhi-adv-sd-alltools-zh.bin
+          overwrite_files: true
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaozhi-adv-sd-alltools
+          path: |
+            xiaozhi-adv-sd-alltools-*.bin
+            SHA256SUMS-en.txt
+            build.log
+          if-no-files-found: error
+
+      - name: Report failure as issue
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            let log = '';
+            try { log = fs.readFileSync(process.env.GITHUB_WORKSPACE + '/build.log', 'utf8'); } catch (e) { log = 'no build.log: ' + e.message; }
+            const tail = log.split('\n').slice(-300).join('\n');
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: 'CI build failed: ' + context.sha.slice(0, 7),
+              body: '```\n' + tail.slice(-60000) + '\n```'
+            });
