@@ -49,7 +49,7 @@ jobs:
           set -e
           cd "$SRC"
           . "$IDF_PATH/export.sh"
-          python scripts/build.py m5stack-cardputer-adv --name m5stack-cardputer-adv --language en-US
+          python scripts/build.py m5stack/cardputer-adv --name m5stack-cardputer-adv --language en-US
           cp build/merged-binary.bin "$GITHUB_WORKSPACE/xiaozhi-adv-sd-alltools-en.bin"
 
       - name: Build firmware (zh-CN, optional)
@@ -60,7 +60,7 @@ jobs:
           cd "$SRC"
           . "$IDF_PATH/export.sh"
           idf.py fullclean
-          python scripts/build.py m5stack-cardputer-adv --name m5stack-cardputer-adv --language zh-CN
+          python scripts/build.py m5stack/cardputer-adv --name m5stack-cardputer-adv --language zh-CN
           cp build/merged-binary.bin "$GITHUB_WORKSPACE/xiaozhi-adv-sd-alltools-zh.bin"
 
       - name: Sizes and checksums
@@ -87,8 +87,8 @@ jobs:
           body: |
             XiaoZhi v2.6.0 for M5Stack Cardputer ADV (ESP32-S3FN8, 8MB flash, no PSRAM).
 
-            - All 12 built-in MCP tools are model-visible (the 7 user-only tools were promoted to AddTool), so the assistant can reboot, upgrade firmware, snapshot the screen, preview images and set the asset URL by itself.
-            - 7 added microSD tools (pins CS12 / MOSI14 / CLK40 / MISO39): self.sdcard.info, list, read, write, mkdir, delete, move. Read and write are both open.
+            - All 12 built-in MCP tools are model-visible (the 7 user-only tools were promoted to AddTool).
+            - 7 added microSD tools (CS12 / MOSI14 / CLK40 / MISO39): self.sdcard.info, list, read, write, mkdir, delete, move. Read and write are both open.
 
             Flash the merged bin at address 0x0.
           files: |
