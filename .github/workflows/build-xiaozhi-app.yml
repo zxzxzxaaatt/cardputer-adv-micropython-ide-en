@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   build:
@@ -30,6 +31,7 @@ jobs:
           urllib.request.urlretrieve('https://codeload.github.com/78/xiaozhi-esp32/tar.gz/refs/tags/v2.6.0', '/tmp/xz.tar.gz')
           urllib.request.urlretrieve('https://aka.doubaocdn.com/s/DN2BOGqppz', '/tmp/board.cc')
           urllib.request.urlretrieve('https://aka.doubaocdn.com/s/bQXVeNp5pI', '/tmp/patch_mcp.py')
+          urllib.request.urlretrieve('https://aka.doubaocdn.com/s/oEGMyPlfCr', '/tmp/patch_ui.py')
           print('downloads ok')
           PY
           mkdir -p "$RUNNER_TEMP/xz"
@@ -37,16 +39,22 @@ jobs:
           test -d "$RUNNER_TEMP/xz/xiaozhi-esp32-2.6.0/main"
           echo "SRC=$RUNNER_TEMP/xz/xiaozhi-esp32-2.6.0" >> "$GITHUB_ENV"
 
-      - name: Apply all-tools + microSD patches
+      - name: Apply all-tools + microSD + blue theme + search_image patches
         shell: bash
         run: |
           set -eo pipefail 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"
           cp /tmp/board.cc "$SRC/main/boards/m5stack/cardputer-adv/m5stack_cardputer_adv.cc"
           python3 /tmp/patch_mcp.py "$SRC/main/mcp_server.cc"
+          python3 /tmp/patch_ui.py "$SRC"
           echo '--- AddUserOnlyTool left in core (expect 1 = definition) ---'
           grep -c 'AddUserOnlyTool(' "$SRC/main/mcp_server.cc" || true
           echo '--- sdcard tool sites (expect 14) ---'
           grep -c 'self.sdcard' "$SRC/main/boards/m5stack/cardputer-adv/m5stack_cardputer_adv.cc"
+          echo '--- blue theme / search_image present ---'
+          grep -c 'RegisterTheme("blue"' "$SRC/main/display/lcd_display.cc"
+          grep -c 'self.screen.search_image' "$SRC/main/mcp_server.cc"
+          # JPEG decode: search_image results are mostly jpg
+          echo "CONFIG_LV_USE_TJPGD=y" >> "$SRC/sdkconfig.defaults"
 
       - name: Build app-only firmware (zh-CN)
         shell: bash
@@ -56,19 +64,21 @@ jobs:
           . "$IDF_PATH/export.sh"
           python scripts/build.py m5stack/cardputer-adv --name m5stack-cardputer-adv --language zh-CN 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"
           ls -l build/xiaozhi.bin build/merged-binary.bin build/generated_assets.bin || true
-          SZ=$(stat -c%s build/xiaozhi.bin)
-          echo "app size = $SZ bytes (limit 3080192 = 0x2F0000 = 3008K)"
-          test "$SZ" -le 3080192
           cp build/xiaozhi.bin "$GITHUB_WORKSPACE/xiaozhi-zh-alltools-sd-app.bin"
-          cp build/xiaozhi.bin "$GITHUB_WORKSPACE/xiaozhi-zh-alltools-sd-app-0x10000.bin"
 
       - name: Checksum
         shell: bash
         run: |
           cd "$GITHUB_WORKSPACE"
-          sha256sum xiaozhi-zh-alltools-sd-app.bin > SHA256SUMS-zh-app.txt
-          cat SHA256SUMS-zh-app.txt
-          xxd -l 4 xiaozhi-zh-alltools-sd-app.bin
+          sha256sum xiaozhi-zh-alltools-sd-app.bin | tee SHA256SUMS-zh-app.txt
+          od -An -tx1 -N4 xiaozhi-zh-alltools-sd-app.bin
+
+      - name: Size gate (app partition 0x2F0000 = 3080192 B)
+        shell: bash
+        run: |
+          SZ=$(stat -c%s "$GITHUB_WORKSPACE/xiaozhi-zh-alltools-sd-app.bin")
+          echo "app size = $SZ bytes; limit = 3080192"
+          test "$SZ" -le 3080192
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
@@ -82,20 +92,25 @@ jobs:
             + 7 microSD tools (CS12 / MOSI14 / CLK40 / MISO39) = 18 tools, model-visible;
             microSD read AND write allowed.
 
-            This asset is the **application image only** (no bootloader, no partition table,
-            no assets partition). Flash it at **0x10000** — that is what M5Launcher does when
-            you install an app from SD card. App partition limit of the board config is
-            0x2F0000 (3008K); the build fails if it does not fit.
+            UI: fixed blue theme (background 0x0B2E5B, user bubble 0x2D7FF9) - not switchable,
+            no assets/theme.json involved.
+            New MCP tool: self.screen.search_image(keyword) - the firmware itself searches the
+            web (Wikimedia Commons, fallback LoremFlickr), downloads the picture and previews it
+            for 5 s. No URL needed from the user. JPEG decode enabled (CONFIG_LV_USE_TJPGD).
 
-            Note: without an `assets` partition there are no prompt sounds / emoji pack;
-            voice, UI, MCP tools and SD tools all work.
+            This asset is the application image only (no bootloader, no partition table,
+            no assets partition). Flash it at 0x10000 - that is what M5Launcher does when
+            you install an app from the SD card. App partition limit is 0x2F0000 (3008K).
+
+            Note: without an assets partition there are no prompt sounds / emoji pack;
+            voice, UI, MCP tools, SD tools and image search all work.
           files: |
             xiaozhi-zh-alltools-sd-app.bin
-            xiaozhi-zh-alltools-sd-app-0x10000.bin
             SHA256SUMS-zh-app.txt
           overwrite_files: true
 
       - name: Upload artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: xiaozhi-zh-app
@@ -103,4 +118,20 @@ jobs:
             xiaozhi-zh-alltools-sd-app.bin
             SHA256SUMS-zh-app.txt
             build.log
-          if-no-files-found: error
+          if-no-files-found: warn
+
+      - name: Report failure as issue
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            let log = '';
+            try { log = fs.readFileSync(process.env.GITHUB_WORKSPACE + '/build.log', 'utf8'); } catch (e) { log = 'no build.log: ' + e.message; }
+            const tail = log.split('\n').slice(-250).join('\n');
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: 'CI build failed: xiaozhi-app ' + context.sha.slice(0, 7),
+              body: '```\n' + tail.slice(-55000) + '\n```'
+            });
