@@ -1,0 +1,70 @@
+name: build-cardputer-adv-cn-ide
+on:
+  push:
+    branches: [ cn-ide ]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build-cn:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: 1) 拉取中文版源码层（板级定义 + usermods + 中文应用）
+        run: |
+          curl -fL -o src.tar.gz "https://aka.doubaocdn.com/s/RvaA878CWG"
+          mkdir -p proj
+          tar xzf src.tar.gz -C proj
+          ls -la proj
+          ls proj/boards/M5STACK_CARDPUTER_ADV
+          ls proj/application/python_cn | head -40
+      - name: 2) 拉取 MicroPython v1.29.0
+        run: |
+          git clone --depth 1 -b v1.29.0 --recursive https://github.com/micropython/micropython.git proj/micropython
+      - name: 3) 安装 ESP-IDF v5.4.2 与 esp32s3 工具链
+        run: |
+          git clone -b v5.4.2 --depth 1 --recursive https://github.com/espressif/esp-idf.git "$HOME/esp-idf"
+          cd "$HOME/esp-idf"
+          ./install.sh esp32s3
+      - name: 4) 编译固件（中文版板级 + 中文冻结模块）
+        run: |
+          . "$HOME/esp-idf/export.sh"
+          cp -r proj/boards/M5STACK_CARDPUTER_ADV proj/micropython/ports/esp32/boards/
+          cp -f proj/application/python_cn/*.py proj/micropython/ports/esp32/modules/
+          cd proj/micropython/ports/esp32
+          python "$IDF_PATH/tools/idf.py" -B build_cn \
+            -D MICROPY_BOARD=M5STACK_CARDPUTER_ADV \
+            -D MICROPY_ROM_TEXT_COMPRESSION=OFF \
+            -D USER_C_MODULES="$GITHUB_WORKSPACE/proj/usermods/allmods/micropython.cmake" \
+            build
+      - name: 5) 合并整片镜像并算校验值
+        run: |
+          . "$HOME/esp-idf/export.sh"
+          cd proj/micropython/ports/esp32/build_cn
+          python -m esptool --chip esp32s3 merge_bin -o firmware_merged_0x0.bin \
+            --flash_mode dio --flash_freq 80m --flash_size 8MB \
+            0x0 bootloader/bootloader.bin \
+            0x8000 partition_table/partition-table.bin \
+            0x10000 micropython.bin
+          ls -l firmware_merged_0x0.bin micropython.bin
+          sha256sum firmware_merged_0x0.bin micropython.bin | tee SHA256SUMS-cn.txt
+      - name: 6) 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: cardputer-adv-cn-ide
+          path: |
+            proj/micropython/ports/esp32/build_cn/firmware_merged_0x0.bin
+            proj/micropython/ports/esp32/build_cn/micropython.bin
+            proj/micropython/ports/esp32/build_cn/SHA256SUMS-cn.txt
+      - name: 7) 发布到 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: cn-ide-batt
+          name: Cardputer ADV 中文 IDE（无存档 + 实时电压电量）
+          body: |
+            中文版 MicroPython IDE，改动两点：
+            1) 关闭存档：不再读写 /sd/M5ADV_IDE_9F3C7A2B/state.txt，开机不恢复上次的文件/光标/布局/主题/亮度
+            2) 顶栏加电池：实时电压（3.xxV）+ 电量条图标，每秒刷新；ADC 改为 ATTN_11DB 且电压乘回 2:1 分压
+          files: |
+            proj/micropython/ports/esp32/build_cn/firmware_merged_0x0.bin
+            proj/micropython/ports/esp32/build_cn/micropython.bin
+            proj/micropython/ports/esp32/build_cn/SHA256SUMS-cn.txt
