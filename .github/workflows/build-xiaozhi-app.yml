@@ -1,0 +1,106 @@
+name: Build XiaoZhi zh-CN app-only (M5Launcher, ~3 MB)
+
+on:
+  push:
+    branches: [xiaozhi-app]
+    paths:
+      - '.github/workflows/build-xiaozhi-app.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:release-v6.1
+    timeout-minutes: 300
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fetch XiaoZhi v2.6.0 + patches
+        shell: bash
+        run: |
+          set -eo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 - <<'PY'
+          import urllib.request
+          urllib.request.urlretrieve('https://codeload.github.com/78/xiaozhi-esp32/tar.gz/refs/tags/v2.6.0', '/tmp/xz.tar.gz')
+          urllib.request.urlretrieve('https://aka.doubaocdn.com/s/DN2BOGqppz', '/tmp/board.cc')
+          urllib.request.urlretrieve('https://aka.doubaocdn.com/s/bQXVeNp5pI', '/tmp/patch_mcp.py')
+          print('downloads ok')
+          PY
+          mkdir -p "$RUNNER_TEMP/xz"
+          tar xzf /tmp/xz.tar.gz -C "$RUNNER_TEMP/xz"
+          test -d "$RUNNER_TEMP/xz/xiaozhi-esp32-2.6.0/main"
+          echo "SRC=$RUNNER_TEMP/xz/xiaozhi-esp32-2.6.0" >> "$GITHUB_ENV"
+
+      - name: Apply all-tools + microSD patches
+        shell: bash
+        run: |
+          set -eo pipefail 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"
+          cp /tmp/board.cc "$SRC/main/boards/m5stack/cardputer-adv/m5stack_cardputer_adv.cc"
+          python3 /tmp/patch_mcp.py "$SRC/main/mcp_server.cc"
+          echo '--- AddUserOnlyTool left in core (expect 1 = definition) ---'
+          grep -c 'AddUserOnlyTool(' "$SRC/main/mcp_server.cc" || true
+          echo '--- sdcard tool sites (expect 14) ---'
+          grep -c 'self.sdcard' "$SRC/main/boards/m5stack/cardputer-adv/m5stack_cardputer_adv.cc"
+
+      - name: Build app-only firmware (zh-CN)
+        shell: bash
+        run: |
+          set -eo pipefail
+          cd "$SRC"
+          . "$IDF_PATH/export.sh"
+          python scripts/build.py m5stack/cardputer-adv --name m5stack-cardputer-adv --language zh-CN 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"
+          ls -l build/xiaozhi.bin build/merged-binary.bin build/generated_assets.bin || true
+          SZ=$(stat -c%s build/xiaozhi.bin)
+          echo "app size = $SZ bytes (limit 3080192 = 0x2F0000 = 3008K)"
+          test "$SZ" -le 3080192
+          cp build/xiaozhi.bin "$GITHUB_WORKSPACE/xiaozhi-zh-alltools-sd-app.bin"
+          cp build/xiaozhi.bin "$GITHUB_WORKSPACE/xiaozhi-zh-alltools-sd-app-0x10000.bin"
+
+      - name: Checksum
+        shell: bash
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          sha256sum xiaozhi-zh-alltools-sd-app.bin > SHA256SUMS-zh-app.txt
+          cat SHA256SUMS-zh-app.txt
+          xxd -l 4 xiaozhi-zh-alltools-sd-app.bin
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: xiaozhi-zh-alltools-sd-app
+          name: XiaoZhi 2.6.0 zh-CN · app-only (~3 MB, M5Launcher / esptool 0x10000)
+          body: |
+            XiaoZhi v2.6.0, Chinese UI, Cardputer ADV (ESP32-S3FN8, 8 MB flash, no PSRAM).
+
+            Patches: all 5 model-visible MCP tools + the 7 user-only ones promoted to AddTool
+            + 7 microSD tools (CS12 / MOSI14 / CLK40 / MISO39) = 18 tools, model-visible;
+            microSD read AND write allowed.
+
+            This asset is the **application image only** (no bootloader, no partition table,
+            no assets partition). Flash it at **0x10000** — that is what M5Launcher does when
+            you install an app from SD card. App partition limit of the board config is
+            0x2F0000 (3008K); the build fails if it does not fit.
+
+            Note: without an `assets` partition there are no prompt sounds / emoji pack;
+            voice, UI, MCP tools and SD tools all work.
+          files: |
+            xiaozhi-zh-alltools-sd-app.bin
+            xiaozhi-zh-alltools-sd-app-0x10000.bin
+            SHA256SUMS-zh-app.txt
+          overwrite_files: true
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaozhi-zh-app
+          path: |
+            xiaozhi-zh-alltools-sd-app.bin
+            SHA256SUMS-zh-app.txt
+            build.log
+          if-no-files-found: error
