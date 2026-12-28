@@ -1,4 +1,4 @@
-name: Build XiaoZhi zh-CN app-only (M5Launcher, ~3 MB)
+name: Build XiaoZhi zh-CN app-only (M5Launcher, ~3 MB) + Ctrl+W WiFi
 
 on:
   push:
@@ -32,6 +32,7 @@ jobs:
           urllib.request.urlretrieve('https://aka.doubaocdn.com/s/DN2BOGqppz', '/tmp/board.cc')
           urllib.request.urlretrieve('https://aka.doubaocdn.com/s/bQXVeNp5pI', '/tmp/patch_mcp.py')
           urllib.request.urlretrieve('https://aka.doubaocdn.com/s/oEGMyPlfCr', '/tmp/patch_ui.py')
+          urllib.request.urlretrieve('https://aka.doubaocdn.com/s/NkZTQVpzrS', '/tmp/patch_wifi_ctrlw.py')
           print('downloads ok')
           PY
           mkdir -p "$RUNNER_TEMP/xz"
@@ -39,21 +40,27 @@ jobs:
           test -d "$RUNNER_TEMP/xz/xiaozhi-esp32-2.6.0/main"
           echo "SRC=$RUNNER_TEMP/xz/xiaozhi-esp32-2.6.0" >> "$GITHUB_ENV"
 
-      - name: Apply all-tools + microSD + blue theme + search_image patches
+      - name: Apply all-tools + microSD + blue theme + search_image + Ctrl+W WiFi patches
         shell: bash
         run: |
           set -eo pipefail 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"
           cp /tmp/board.cc "$SRC/main/boards/m5stack/cardputer-adv/m5stack_cardputer_adv.cc"
           python3 /tmp/patch_mcp.py "$SRC/main/mcp_server.cc"
           python3 /tmp/patch_ui.py "$SRC"
-          echo '--- AddUserOnlyTool left in core (expect 1 = definition) ---'
+          python3 /tmp/patch_wifi_ctrlw.py "$SRC"
+          echo '--- AddUserOnlyTool left in core (expect >=1) ---'
           grep -c 'AddUserOnlyTool(' "$SRC/main/mcp_server.cc" || true
           echo '--- sdcard tool sites (expect 14) ---'
           grep -c 'self.sdcard' "$SRC/main/boards/m5stack/cardputer-adv/m5stack_cardputer_adv.cc"
           echo '--- blue theme / search_image present ---'
           grep -c 'RegisterTheme("blue"' "$SRC/main/display/lcd_display.cc"
           grep -c 'self.screen.search_image' "$SRC/main/mcp_server.cc"
-          # JPEG decode: search_image results are mostly jpg
+          echo '--- Ctrl+W idle shortcut (expect 1) ---'
+          grep -c 'Ctrl/Opt+W pressed' "$SRC/main/boards/m5stack/cardputer-adv/m5stack_cardputer_adv.cc"
+          echo '--- ConfigAP reconnect hook (expect 2) ---'
+          grep -c 'ShouldReconnectOnConfigModeExit' "$SRC/main/boards/common/wifi_board.h" "$SRC/main/boards/m5stack/cardputer-adv/m5stack_cardputer_adv.cc"
+          echo '--- exclusive scan stop (expect 1) ---'
+          grep -c 'esp_wifi_scan_stop' "$SRC/main/boards/m5stack/cardputer-adv/wifi_config_ui.cc"
           echo "CONFIG_LV_USE_TJPGD=y" >> "$SRC/sdkconfig.defaults"
 
       - name: Build app-only firmware (zh-CN)
@@ -64,59 +71,53 @@ jobs:
           . "$IDF_PATH/export.sh"
           python scripts/build.py m5stack/cardputer-adv --name m5stack-cardputer-adv --language zh-CN 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"
           ls -l build/xiaozhi.bin build/merged-binary.bin build/generated_assets.bin || true
-          cp build/xiaozhi.bin "$GITHUB_WORKSPACE/xiaozhi-zh-alltools-sd-app.bin"
+          cp build/xiaozhi.bin "$GITHUB_WORKSPACE/xiaozhi-zh-sd-wifi-ctrlw-app.bin"
 
       - name: Checksum
         shell: bash
         run: |
           cd "$GITHUB_WORKSPACE"
-          sha256sum xiaozhi-zh-alltools-sd-app.bin | tee SHA256SUMS-zh-app.txt
-          od -An -tx1 -N4 xiaozhi-zh-alltools-sd-app.bin
+          sha256sum xiaozhi-zh-sd-wifi-ctrlw-app.bin | tee SHA256SUMS-wifi-ctrlw.txt
+          od -An -tx1 -N4 xiaozhi-zh-sd-wifi-ctrlw-app.bin
 
       - name: Size gate (app partition 0x2F0000 = 3080192 B)
         shell: bash
         run: |
-          SZ=$(stat -c%s "$GITHUB_WORKSPACE/xiaozhi-zh-alltools-sd-app.bin")
+          SZ=$(stat -c%s "$GITHUB_WORKSPACE/xiaozhi-zh-sd-wifi-ctrlw-app.bin")
           echo "app size = $SZ bytes; limit = 3080192"
+          echo "APP_SIZE=$SZ" >> "$GITHUB_ENV"
           test "$SZ" -le 3080192
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: xiaozhi-zh-alltools-sd-app
-          name: XiaoZhi 2.6.0 zh-CN · app-only (~3 MB, M5Launcher / esptool 0x10000)
+          tag_name: xiaozhi-zh-sd-wifi-ctrlw
+          name: XiaoZhi 2.6.0 zh-CN app-only - SD读写+蓝底+搜图+Ctrl+W配网
           body: |
             XiaoZhi v2.6.0, Chinese UI, Cardputer ADV (ESP32-S3FN8, 8 MB flash, no PSRAM).
 
-            Patches: all 5 model-visible MCP tools + the 7 user-only ones promoted to AddTool
-            + 7 microSD tools (CS12 / MOSI14 / CLK40 / MISO39) = 18 tools, model-visible;
-            microSD read AND write allowed.
+            WiFi keyboard config (ported from CoderSSJ/xiaozhi-cardputer-adv-Raspberry-Pi-5 v1.0.1):
+            - In the WiFi-scanning/startup screen, press W for the keyboard WiFi list and S for saved networks.
+            - From the idle main screen, press Ctrl+W (or Opt+W) to open WiFi config and Ctrl+S (or Opt+S) for saved networks.
+            - Scan fix: release ConfigAP/STA and any in-flight scan before the blocking active scan.
+            - While the keyboard WiFi UI owns the radio, exiting ConfigAP no longer auto-reconnects and restarts the hotspot.
 
-            UI: fixed blue theme (background 0x0B2E5B, user bubble 0x2D7FF9) - not switchable,
-            no assets/theme.json involved.
-            New MCP tool: self.screen.search_image(keyword) - the firmware itself searches the
-            web (Wikimedia Commons, fallback LoremFlickr), downloads the picture and previews it
-            for 5 s. No URL needed from the user. JPEG decode enabled (CONFIG_LV_USE_TJPGD).
+            Kept from the previous all-tools build: all native/user-only MCP tools promoted to model-callable, including microSD read/write; fixed blue theme; self.screen.search_image web image search (JPEG decode enabled).
 
-            This asset is the application image only (no bootloader, no partition table,
-            no assets partition). Flash it at 0x10000 - that is what M5Launcher does when
-            you install an app from the SD card. App partition limit is 0x2F0000 (3008K).
-
-            Note: without an assets partition there are no prompt sounds / emoji pack;
-            voice, UI, MCP tools, SD tools and image search all work.
+            Application image only (no bootloader/partition table/assets). Flash at 0x10000 for M5Launcher. App limit 0x2F0000 (3008K). No assets partition means no prompt sounds/emoji pack.
           files: |
-            xiaozhi-zh-alltools-sd-app.bin
-            SHA256SUMS-zh-app.txt
+            xiaozhi-zh-sd-wifi-ctrlw-app.bin
+            SHA256SUMS-wifi-ctrlw.txt
           overwrite_files: true
 
       - name: Upload artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: xiaozhi-zh-app
+          name: xiaozhi-zh-wifi-ctrlw-app
           path: |
-            xiaozhi-zh-alltools-sd-app.bin
-            SHA256SUMS-zh-app.txt
+            xiaozhi-zh-sd-wifi-ctrlw-app.bin
+            SHA256SUMS-wifi-ctrlw.txt
             build.log
           if-no-files-found: warn
 
@@ -132,6 +133,6 @@ jobs:
             await github.rest.issues.create({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              title: 'CI build failed: xiaozhi-app ' + context.sha.slice(0, 7),
+              title: 'CI build failed: xiaozhi-wifi-ctrlw ' + context.sha.slice(0, 7),
               body: '```\n' + tail.slice(-55000) + '\n```'
             });
