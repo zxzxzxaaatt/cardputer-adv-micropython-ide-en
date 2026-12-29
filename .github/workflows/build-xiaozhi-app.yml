@@ -7,6 +7,10 @@ on:
       - '.github/workflows/build-xiaozhi-app.yml'
   workflow_dispatch:
 
+concurrency:
+  group: xiaozhi-app-build-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
   issues: write
@@ -21,39 +25,39 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Fetch XiaoZhi v2.6.0 + patches + IME sources
+      - name: Fetch XiaoZhi v2.6.0 + patches + IME sources (timeout/retry)
         shell: bash
         run: |
           set -eo pipefail
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           mkdir -p /tmp/ime
-          python3 - <<'PY'
-          import urllib.request
-          base = 'https://aka.doubaocdn.com/s/'
-          files = {
-            'xz.tar.gz': ('https://codeload.github.com/78/xiaozhi-esp32/tar.gz/refs/tags/v2.6.0', '/tmp/xz.tar.gz'),
-            'board.cc': (base+'DN2BOGqppz', '/tmp/board.cc'),
-            'patch_mcp.py': (base+'bQXVeNp5pI', '/tmp/patch_mcp.py'),
-            'patch_ui.py': (base+'oEGMyPlfCr', '/tmp/patch_ui.py'),
-            'patch_wifi_ctrlw.py': (base+'NkZTQVpzrS', '/tmp/patch_wifi_ctrlw.py'),
-            'patch_ime.py': (base+'6ljEtcVM2w', '/tmp/patch_ime.py'),
-            'pinyin_ime.h': (base+'hPPjkVl3aN', '/tmp/ime/pinyin_ime.h'),
-            'pinyin_ime.cc': (base+'NvaMOs3dnO', '/tmp/ime/pinyin_ime.cc'),
-            'pinyin_dict.h': (base+'5ciQwN9Ilx', '/tmp/ime/pinyin_dict.h'),
-            'pinyin_dict.cc': (base+'hfY0UTVTJQ', '/tmp/ime/pinyin_dict.cc'),
-            'pinyin_dict_builtin.cc': (base+'99eEghE9KO', '/tmp/ime/pinyin_dict_builtin.cc'),
-            'pinyin_dict.bin': (base+'Hbt64ocf5q', '/tmp/pinyin_dict.bin'),
+          dl() { # url dest max-time
+            local url="$1" dst="$2" mt="${3:-180}"
+            for i in 1 2 3; do
+              if curl -fL --connect-timeout 15 --max-time "$mt" --retry 2 \
+                   --retry-all-errors -o "$dst" "$url"; then
+                echo "ok $dst ($(stat -c%s "$dst") bytes)"; return 0
+              fi
+              echo "retry $i for $dst"; sleep 3
+            done
+            echo "FATAL download failed: $url"; return 1
           }
-          for name,(url,dst) in files.items():
-              urllib.request.urlretrieve(url, dst)
-              print('ok', name)
-          PY
+          B='https://aka.doubaocdn.com/s'
+          dl 'https://codeload.github.com/78/xiaozhi-esp32/tar.gz/refs/tags/v2.6.0' /tmp/xz.tar.gz 600
+          dl "$B/DN2BOGqppz" /tmp/board.cc
+          dl "$B/bQXVeNp5pI" /tmp/patch_mcp.py
+          dl "$B/oEGMyPlfCr" /tmp/patch_ui.py
+          dl "$B/NkZTQVpzrS" /tmp/patch_wifi_ctrlw.py
+          dl "$B/6ljEtcVM2w" /tmp/patch_ime.py
+          dl "$B/hPPjkVl3aN" /tmp/ime/pinyin_ime.h
+          dl "$B/NvaMOs3dnO" /tmp/ime/pinyin_ime.cc
+          dl "$B/5ciQwN9Ilx" /tmp/ime/pinyin_dict.h
+          dl "$B/hfY0UTVTJQ" /tmp/ime/pinyin_dict.cc
+          dl "$B/99eEghE9KO" /tmp/ime/pinyin_dict_builtin.cc
           mkdir -p "$RUNNER_TEMP/xz"
           tar xzf /tmp/xz.tar.gz -C "$RUNNER_TEMP/xz"
           test -d "$RUNNER_TEMP/xz/xiaozhi-esp32-2.6.0/main"
           echo "SRC=$RUNNER_TEMP/xz/xiaozhi-esp32-2.6.0" >> "$GITHUB_ENV"
-          cp /tmp/pinyin_dict.bin "$GITHUB_WORKSPACE/pinyin_dict.bin"
-          ls -l /tmp/ime
 
       - name: Apply MCP + UI + WiFi + IME patches
         shell: bash
@@ -96,7 +100,7 @@ jobs:
         shell: bash
         run: |
           cd "$GITHUB_WORKSPACE"
-          sha256sum xiaozhi-zh-ime-text-sd-app.bin pinyin_dict.bin | tee SHA256SUMS-ime.txt
+          sha256sum xiaozhi-zh-ime-text-sd-app.bin | tee SHA256SUMS-ime.txt
           od -An -tx1 -N4 xiaozhi-zh-ime-text-sd-app.bin
 
       - name: Size gate (app partition 0x2F0000 = 3080192 B)
@@ -121,7 +125,8 @@ jobs:
             - Enter sends composed text to the AI (listen/detect+text; reply is TTS).
             - Ctrl/Opt+S saves text to /sdcard/scripts/note_<time>.txt without clearing it.
             - Esc exits.
-            - Built-in ~1200 common entries; put pinyin_dict.bin (60k words) at /sdcard/ime/ (or /sdcard/).
+            - Built-in ~1200 common entries. The 60k-word SD dictionary (pinyin_dict.bin, 3MB) is delivered in chat;
+              put it at /sdcard/ime/ (or /sdcard/). Without it the built-in dictionary is used.
 
             Kept: SD MCP tools, fixed blue theme, web image search (JPEG), Ctrl/Opt+W WiFi config and Ctrl/Opt+S saved list, scan fix.
 
@@ -130,7 +135,6 @@ jobs:
             Limitation: text send needs a server supporting listen/detect+text; if ignored, Ctrl+S SD save still works.
           files: |
             xiaozhi-zh-ime-text-sd-app.bin
-            pinyin_dict.bin
             SHA256SUMS-ime.txt
           overwrite_files: true
 
@@ -141,7 +145,6 @@ jobs:
           name: xiaozhi-zh-ime-text-sd-app
           path: |
             xiaozhi-zh-ime-text-sd-app.bin
-            pinyin_dict.bin
             SHA256SUMS-ime.txt
             build.log
           if-no-files-found: warn
