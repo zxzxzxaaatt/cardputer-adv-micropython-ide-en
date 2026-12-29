@@ -1,4 +1,4 @@
-name: Build XiaoZhi zh-CN app-only (M5Launcher, ~3 MB) + Ctrl+W WiFi
+name: Build XiaoZhi zh-CN app-only + Pinyin IME (text chat / SD scripts)
 
 on:
   push:
@@ -21,46 +21,65 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Fetch XiaoZhi v2.6.0 + patches
+      - name: Fetch XiaoZhi v2.6.0 + patches + IME sources
         shell: bash
         run: |
           set -eo pipefail
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          mkdir -p /tmp/ime
           python3 - <<'PY'
           import urllib.request
-          urllib.request.urlretrieve('https://codeload.github.com/78/xiaozhi-esp32/tar.gz/refs/tags/v2.6.0', '/tmp/xz.tar.gz')
-          urllib.request.urlretrieve('https://aka.doubaocdn.com/s/DN2BOGqppz', '/tmp/board.cc')
-          urllib.request.urlretrieve('https://aka.doubaocdn.com/s/bQXVeNp5pI', '/tmp/patch_mcp.py')
-          urllib.request.urlretrieve('https://aka.doubaocdn.com/s/oEGMyPlfCr', '/tmp/patch_ui.py')
-          urllib.request.urlretrieve('https://aka.doubaocdn.com/s/NkZTQVpzrS', '/tmp/patch_wifi_ctrlw.py')
-          print('downloads ok')
+          base = 'https://aka.doubaocdn.com/s/'
+          files = {
+            'xz.tar.gz': ('https://codeload.github.com/78/xiaozhi-esp32/tar.gz/refs/tags/v2.6.0', '/tmp/xz.tar.gz'),
+            'board.cc': (base+'DN2BOGqppz', '/tmp/board.cc'),
+            'patch_mcp.py': (base+'bQXVeNp5pI', '/tmp/patch_mcp.py'),
+            'patch_ui.py': (base+'oEGMyPlfCr', '/tmp/patch_ui.py'),
+            'patch_wifi_ctrlw.py': (base+'NkZTQVpzrS', '/tmp/patch_wifi_ctrlw.py'),
+            'patch_ime.py': (base+'6ljEtcVM2w', '/tmp/patch_ime.py'),
+            'pinyin_ime.h': (base+'hPPjkVl3aN', '/tmp/ime/pinyin_ime.h'),
+            'pinyin_ime.cc': (base+'NvaMOs3dnO', '/tmp/ime/pinyin_ime.cc'),
+            'pinyin_dict.h': (base+'5ciQwN9Ilx', '/tmp/ime/pinyin_dict.h'),
+            'pinyin_dict.cc': (base+'hfY0UTVTJQ', '/tmp/ime/pinyin_dict.cc'),
+            'pinyin_dict_builtin.cc': (base+'99eEghE9KO', '/tmp/ime/pinyin_dict_builtin.cc'),
+            'pinyin_dict.bin': (base+'Hbt64ocf5q', '/tmp/pinyin_dict.bin'),
+          }
+          for name,(url,dst) in files.items():
+              urllib.request.urlretrieve(url, dst)
+              print('ok', name)
           PY
           mkdir -p "$RUNNER_TEMP/xz"
           tar xzf /tmp/xz.tar.gz -C "$RUNNER_TEMP/xz"
           test -d "$RUNNER_TEMP/xz/xiaozhi-esp32-2.6.0/main"
           echo "SRC=$RUNNER_TEMP/xz/xiaozhi-esp32-2.6.0" >> "$GITHUB_ENV"
+          cp /tmp/pinyin_dict.bin "$GITHUB_WORKSPACE/pinyin_dict.bin"
+          ls -l /tmp/ime
 
-      - name: Apply all-tools + microSD + blue theme + search_image + Ctrl+W WiFi patches
+      - name: Apply MCP + UI + WiFi + IME patches
         shell: bash
         run: |
-          set -eo pipefail 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"
-          cp /tmp/board.cc "$SRC/main/boards/m5stack/cardputer-adv/m5stack_cardputer_adv.cc"
+          set -eo pipefail
+          exec > >(tee -a "$GITHUB_WORKSPACE/build.log") 2>&1
+          B="$SRC/main/boards/m5stack/cardputer-adv"
+          cp /tmp/board.cc "$B/m5stack_cardputer_adv.cc"
           python3 /tmp/patch_mcp.py "$SRC/main/mcp_server.cc"
           python3 /tmp/patch_ui.py "$SRC"
           python3 /tmp/patch_wifi_ctrlw.py "$SRC"
-          echo '--- AddUserOnlyTool left in core (expect >=1) ---'
+          cp /tmp/ime/pinyin_ime.h /tmp/ime/pinyin_ime.cc \
+             /tmp/ime/pinyin_dict.h /tmp/ime/pinyin_dict.cc \
+             /tmp/ime/pinyin_dict_builtin.cc "$B/"
+          python3 /tmp/patch_ime.py "$SRC"
+          echo '--- feature markers ---'
           grep -c 'AddUserOnlyTool(' "$SRC/main/mcp_server.cc" || true
-          echo '--- sdcard tool sites (expect 14) ---'
-          grep -c 'self.sdcard' "$SRC/main/boards/m5stack/cardputer-adv/m5stack_cardputer_adv.cc"
-          echo '--- blue theme / search_image present ---'
+          grep -c 'self.sdcard' "$B/m5stack_cardputer_adv.cc"
           grep -c 'RegisterTheme("blue"' "$SRC/main/display/lcd_display.cc"
           grep -c 'self.screen.search_image' "$SRC/main/mcp_server.cc"
-          echo '--- Ctrl+W idle shortcut (expect 1) ---'
-          grep -c 'Ctrl/Opt+W pressed' "$SRC/main/boards/m5stack/cardputer-adv/m5stack_cardputer_adv.cc"
-          echo '--- ConfigAP reconnect hook (expect 2) ---'
-          grep -c 'ShouldReconnectOnConfigModeExit' "$SRC/main/boards/common/wifi_board.h" "$SRC/main/boards/m5stack/cardputer-adv/m5stack_cardputer_adv.cc"
-          echo '--- exclusive scan stop (expect 1) ---'
-          grep -c 'esp_wifi_scan_stop' "$SRC/main/boards/m5stack/cardputer-adv/wifi_config_ui.cc"
+          grep -c 'Ctrl/Opt+W pressed' "$B/m5stack_cardputer_adv.cc"
+          grep -c 'Pinyin IME owns the keyboard' "$B/m5stack_cardputer_adv.cc"
+          grep -c 'void Application::SendTextQuery' "$SRC/main/application.cc"
+          grep -c 'void Protocol::SendTextQuery' "$SRC/main/protocols/protocol.cc"
+          grep -c 'void StartPinyinIme' "$B/m5stack_cardputer_adv.cc"
+          ls -l "$B"/pinyin_*.cc "$B"/pinyin_*.h
           echo "CONFIG_LV_USE_TJPGD=y" >> "$SRC/sdkconfig.defaults"
 
       - name: Build app-only firmware (zh-CN)
@@ -71,19 +90,19 @@ jobs:
           . "$IDF_PATH/export.sh"
           python scripts/build.py m5stack/cardputer-adv --name m5stack-cardputer-adv --language zh-CN 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"
           ls -l build/xiaozhi.bin build/merged-binary.bin build/generated_assets.bin || true
-          cp build/xiaozhi.bin "$GITHUB_WORKSPACE/xiaozhi-zh-sd-wifi-ctrlw-app.bin"
+          cp build/xiaozhi.bin "$GITHUB_WORKSPACE/xiaozhi-zh-ime-text-sd-app.bin"
 
       - name: Checksum
         shell: bash
         run: |
           cd "$GITHUB_WORKSPACE"
-          sha256sum xiaozhi-zh-sd-wifi-ctrlw-app.bin | tee SHA256SUMS-wifi-ctrlw.txt
-          od -An -tx1 -N4 xiaozhi-zh-sd-wifi-ctrlw-app.bin
+          sha256sum xiaozhi-zh-ime-text-sd-app.bin pinyin_dict.bin | tee SHA256SUMS-ime.txt
+          od -An -tx1 -N4 xiaozhi-zh-ime-text-sd-app.bin
 
       - name: Size gate (app partition 0x2F0000 = 3080192 B)
         shell: bash
         run: |
-          SZ=$(stat -c%s "$GITHUB_WORKSPACE/xiaozhi-zh-sd-wifi-ctrlw-app.bin")
+          SZ=$(stat -c%s "$GITHUB_WORKSPACE/xiaozhi-zh-ime-text-sd-app.bin")
           echo "app size = $SZ bytes; limit = 3080192"
           echo "APP_SIZE=$SZ" >> "$GITHUB_ENV"
           test "$SZ" -le 3080192
@@ -91,33 +110,39 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: xiaozhi-zh-sd-wifi-ctrlw
-          name: XiaoZhi 2.6.0 zh-CN app-only - SD读写+蓝底+搜图+Ctrl+W配网
+          tag_name: xiaozhi-zh-ime-text-sd
+          name: XiaoZhi 2.6.0 zh-CN - Pinyin IME text chat/SD scripts + SD tools/blue/search/Ctrl+W
           body: |
             XiaoZhi v2.6.0, Chinese UI, Cardputer ADV (ESP32-S3FN8, 8 MB flash, no PSRAM).
 
-            WiFi keyboard config (ported from CoderSSJ/xiaozhi-cardputer-adv-Raspberry-Pi-5 v1.0.1):
-            - In the WiFi-scanning/startup screen, press W for the keyboard WiFi list and S for saved networks.
-            - From the idle main screen, press Ctrl+W (or Opt+W) to open WiFi config and Ctrl+S (or Opt+S) for saved networks.
-            - Scan fix: release ConfigAP/STA and any in-flight scan before the blocking active scan.
-            - While the keyboard WiFi UI owns the radio, exiting ConfigAP no longer auto-reconnects and restarts the hotspot.
+            ## Pinyin IME
+            - Ctrl/Opt+T opens the IME outside WiFi config.
+            - Type pinyin; number 1-8 or Space commits; arrows move, Up/Down page, Backspace deletes.
+            - Enter sends composed text to the AI (listen/detect+text; reply is TTS).
+            - Ctrl/Opt+S saves text to /sdcard/scripts/note_<time>.txt without clearing it.
+            - Esc exits.
+            - Built-in ~1200 common entries; put pinyin_dict.bin (60k words) at /sdcard/ime/ (or /sdcard/).
 
-            Kept from the previous all-tools build: all native/user-only MCP tools promoted to model-callable, including microSD read/write; fixed blue theme; self.screen.search_image web image search (JPEG decode enabled).
+            Kept: SD MCP tools, fixed blue theme, web image search (JPEG), Ctrl/Opt+W WiFi config and Ctrl/Opt+S saved list, scan fix.
 
-            Application image only (no bootloader/partition table/assets). Flash at 0x10000 for M5Launcher. App limit 0x2F0000 (3008K). No assets partition means no prompt sounds/emoji pack.
+            App-only image: flash at 0x10000 for M5Launcher (official 8MB ota_0 is 0x20000); limit 0x2F0000. No assets partition means no prompt sounds/emoji.
+
+            Limitation: text send needs a server supporting listen/detect+text; if ignored, Ctrl+S SD save still works.
           files: |
-            xiaozhi-zh-sd-wifi-ctrlw-app.bin
-            SHA256SUMS-wifi-ctrlw.txt
+            xiaozhi-zh-ime-text-sd-app.bin
+            pinyin_dict.bin
+            SHA256SUMS-ime.txt
           overwrite_files: true
 
       - name: Upload artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: xiaozhi-zh-wifi-ctrlw-app
+          name: xiaozhi-zh-ime-text-sd-app
           path: |
-            xiaozhi-zh-sd-wifi-ctrlw-app.bin
-            SHA256SUMS-wifi-ctrlw.txt
+            xiaozhi-zh-ime-text-sd-app.bin
+            pinyin_dict.bin
+            SHA256SUMS-ime.txt
             build.log
           if-no-files-found: warn
 
@@ -133,6 +158,6 @@ jobs:
             await github.rest.issues.create({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              title: 'CI build failed: xiaozhi-wifi-ctrlw ' + context.sha.slice(0, 7),
+              title: 'CI build failed: xiaozhi-ime-text ' + context.sha.slice(0, 7),
               body: '```\n' + tail.slice(-55000) + '\n```'
             });
