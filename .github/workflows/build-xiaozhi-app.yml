@@ -29,21 +29,25 @@ jobs:
         shell: bash
         run: |
           set -eo pipefail
+          exec > >(tee -a "$GITHUB_WORKSPACE/build.log") 2>&1
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           mkdir -p /tmp/ime
+          echo "[fetch] start $(date -u)"
           dl() { # url dest max-time
-            local url="$1" dst="$2" mt="${3:-180}"
-            for i in 1 2 3; do
-              if curl -fL --connect-timeout 15 --max-time "$mt" --retry 2 \
+            local url="$1" dst="$2" mt="${3:-300}"
+            for i in 1 2 3 4 5;
+            do
+              echo "[fetch] try $i $dst"
+              if curl -fL --connect-timeout 20 --max-time "$mt" --retry 2 \
                    --retry-all-errors -o "$dst" "$url"; then
-                echo "ok $dst ($(stat -c%s "$dst") bytes)"; return 0
+                echo "[fetch] ok $dst ($(stat -c%s "$dst") bytes)"; return 0
               fi
-              echo "retry $i for $dst"; sleep 3
+              echo "[fetch] fail $dst rc=$?"; sleep 5
             done
             echo "FATAL download failed: $url"; return 1
           }
           B='https://aka.doubaocdn.com/s'
-          dl 'https://codeload.github.com/78/xiaozhi-esp32/tar.gz/refs/tags/v2.6.0' /tmp/xz.tar.gz 600
+          dl 'https://codeload.github.com/78/xiaozhi-esp32/tar.gz/refs/tags/v2.6.0' /tmp/xz.tar.gz 900
           dl "$B/DN2BOGqppz" /tmp/board.cc
           dl "$B/bQXVeNp5pI" /tmp/patch_mcp.py
           dl "$B/oEGMyPlfCr" /tmp/patch_ui.py
@@ -58,6 +62,7 @@ jobs:
           tar xzf /tmp/xz.tar.gz -C "$RUNNER_TEMP/xz"
           test -d "$RUNNER_TEMP/xz/xiaozhi-esp32-2.6.0/main"
           echo "SRC=$RUNNER_TEMP/xz/xiaozhi-esp32-2.6.0" >> "$GITHUB_ENV"
+          echo "[fetch] done $(date -u)"
 
       - name: Apply MCP + UI + WiFi + IME patches
         shell: bash
@@ -125,8 +130,8 @@ jobs:
             - Enter sends composed text to the AI (listen/detect+text; reply is TTS).
             - Ctrl/Opt+S saves text to /sdcard/scripts/note_<time>.txt without clearing it.
             - Esc exits.
-            - Built-in ~1200 common entries. The 60k-word SD dictionary (pinyin_dict.bin, 3MB) is delivered in chat;
-              put it at /sdcard/ime/ (or /sdcard/). Without it the built-in dictionary is used.
+            - Built-in common entries; the 60k-word SD dictionary pinyin_dict.bin (3MB) is delivered in chat.
+              Put it at /sdcard/ime/ (or /sdcard/). Without it the built-in dictionary is used.
 
             Kept: SD MCP tools, fixed blue theme, web image search (JPEG), Ctrl/Opt+W WiFi config and Ctrl/Opt+S saved list, scan fix.
 
