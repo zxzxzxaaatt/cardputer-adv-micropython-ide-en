@@ -52,7 +52,7 @@ jobs:
           dl "$B/bQXVeNp5pI" /tmp/patch_mcp.py
           dl "$B/oEGMyPlfCr" /tmp/patch_ui.py
           dl "$B/NkZTQVpzrS" /tmp/patch_wifi_ctrlw.py
-          dl "$B/YriSgz7YCp" /tmp/patch_ime.py
+          dl "$B/PGsVyPIWYp" /tmp/patch_ime.py
           dl "$B/hPPjkVl3aN" /tmp/ime/pinyin_ime.h
           dl "$B/NvaMOs3dnO" /tmp/ime/pinyin_ime.cc
           dl "$B/5ciQwN9Ilx" /tmp/ime/pinyin_dict.h
