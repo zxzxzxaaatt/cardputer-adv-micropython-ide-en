@@ -1,4 +1,4 @@
-name: Build XiaoZhi zh-CN app-only + Pinyin IME (text chat / SD scripts)
+name: Build XiaoZhi zh-CN app-only + Pinyin IME (text chat)
 
 on:
   push:
@@ -52,7 +52,7 @@ jobs:
           dl "$B/bQXVeNp5pI" /tmp/patch_mcp.py
           dl "$B/oEGMyPlfCr" /tmp/patch_ui.py
           dl "$B/NkZTQVpzrS" /tmp/patch_wifi_ctrlw.py
-          dl "$B/RjgdKx6UUw" /tmp/patch_ime.py
+          dl "$B/z8u32cMO6q" /tmp/patch_ime.py
           dl "$B/hPPjkVl3aN" /tmp/ime/pinyin_ime.h
           dl "$B/NvaMOs3dnO" /tmp/ime/pinyin_ime.cc
           dl "$B/5ciQwN9Ilx" /tmp/ime/pinyin_dict.h
@@ -86,6 +86,7 @@ jobs:
           grep -c 'Ctrl/Opt+W pressed' "$B/m5stack_cardputer_adv.cc"
           grep -c 'Pinyin IME owns the keyboard' "$B/m5stack_cardputer_adv.cc"
           grep -c 'ime_event.key_code = KC_DOWN' "$B/m5stack_cardputer_adv.cc"
+          grep -c 'text-to-SD save was removed' "$B/m5stack_cardputer_adv.cc"
           grep -c 'void Application::SendTextQuery' "$SRC/main/application.cc"
           grep -c 'void Protocol::SendTextQuery' "$SRC/main/protocols/protocol.cc"
           grep -c 'void StartPinyinIme' "$B/m5stack_cardputer_adv.cc"
@@ -121,7 +122,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: xiaozhi-zh-ime-text-sd
-          name: XiaoZhi 2.6.0 zh-CN - Pinyin IME text chat/SD scripts + SD tools/blue/search/Ctrl+W
+          name: XiaoZhi 2.6.0 zh-CN - Pinyin IME text chat + SD tools/blue/search/Ctrl+W
           body: |
             XiaoZhi v2.6.0, Chinese UI, Cardputer ADV (ESP32-S3FN8, 8 MB flash, no PSRAM).
 
@@ -129,17 +130,17 @@ jobs:
             - Ctrl/Opt+T opens the IME outside WiFi config.
             - Type pinyin; number 1-8 or Space commits. While a pinyin composition is active, the physical ; . , / keys act as Up/Down/Left/Right to page and move; after committing, they type punctuation. Backspace deletes.
             - Enter sends composed text to the AI (listen/detect+text; reply is TTS).
-            - Ctrl/Opt+S saves text to /sdcard/scripts/note_<time>.txt without clearing it.
+            - Ctrl/Opt+S inside the IME is intentionally disabled (the combo is swallowed so it is not typed as 's'). After exiting the IME, Ctrl/Opt+S still opens the saved WiFi list.
             - Esc exits.
             - Built-in common entries; the 60k-word SD dictionary pinyin_dict.bin (3MB) is delivered in chat.
               Put it at /sdcard/ime/ (or /sdcard/). Without it the built-in dictionary is used.
             - Paging currently cycles within the first 48 loaded candidates (6 pages); the engine supports deeper skip loading if needed.
 
-            Kept: SD MCP tools, fixed blue theme, web image search (JPEG), Ctrl/Opt+W WiFi config and Ctrl/Opt+S saved list, scan fix.
+            Kept: SD MCP tools, fixed blue theme, web image search (JPEG), Ctrl/Opt+W WiFi config and Ctrl/Opt+S saved WiFi list, scan fix.
 
             App-only image: flash at 0x10000 for M5Launcher (official 8MB ota_0 is 0x20000); limit 0x2F0000. No assets partition means no prompt sounds/emoji.
 
-            Limitation: text send needs a server supporting listen/detect+text; if ignored, Ctrl+S SD save still works.
+            Limitation: text send needs a server supporting listen/detect+text; if the server ignores detect.text, the AI simply does not answer.
           files: |
             xiaozhi-zh-ime-text-sd-app.bin
             SHA256SUMS-ime.txt
