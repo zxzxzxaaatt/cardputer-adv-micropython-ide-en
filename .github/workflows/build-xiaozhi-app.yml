@@ -52,7 +52,7 @@ jobs:
           dl "$B/bQXVeNp5pI" /tmp/patch_mcp.py
           dl "$B/oEGMyPlfCr" /tmp/patch_ui.py
           dl "$B/NkZTQVpzrS" /tmp/patch_wifi_ctrlw.py
-          dl "$B/PGsVyPIWYp" /tmp/patch_ime.py
+          dl "$B/RjgdKx6UUw" /tmp/patch_ime.py
           dl "$B/hPPjkVl3aN" /tmp/ime/pinyin_ime.h
           dl "$B/NvaMOs3dnO" /tmp/ime/pinyin_ime.cc
           dl "$B/5ciQwN9Ilx" /tmp/ime/pinyin_dict.h
@@ -85,6 +85,7 @@ jobs:
           grep -c 'self.screen.search_image' "$SRC/main/mcp_server.cc"
           grep -c 'Ctrl/Opt+W pressed' "$B/m5stack_cardputer_adv.cc"
           grep -c 'Pinyin IME owns the keyboard' "$B/m5stack_cardputer_adv.cc"
+          grep -c 'ime_event.key_code = KC_DOWN' "$B/m5stack_cardputer_adv.cc"
           grep -c 'void Application::SendTextQuery' "$SRC/main/application.cc"
           grep -c 'void Protocol::SendTextQuery' "$SRC/main/protocols/protocol.cc"
           grep -c 'void StartPinyinIme' "$B/m5stack_cardputer_adv.cc"
@@ -126,12 +127,13 @@ jobs:
 
             ## Pinyin IME
             - Ctrl/Opt+T opens the IME outside WiFi config.
-            - Type pinyin; number 1-8 or Space commits; arrows move, Up/Down page, Backspace deletes.
+            - Type pinyin; number 1-8 or Space commits. While a pinyin composition is active, the physical ; . , / keys act as Up/Down/Left/Right to page and move; after committing, they type punctuation. Backspace deletes.
             - Enter sends composed text to the AI (listen/detect+text; reply is TTS).
             - Ctrl/Opt+S saves text to /sdcard/scripts/note_<time>.txt without clearing it.
             - Esc exits.
             - Built-in common entries; the 60k-word SD dictionary pinyin_dict.bin (3MB) is delivered in chat.
               Put it at /sdcard/ime/ (or /sdcard/). Without it the built-in dictionary is used.
+            - Paging currently cycles within the first 48 loaded candidates (6 pages); the engine supports deeper skip loading if needed.
 
             Kept: SD MCP tools, fixed blue theme, web image search (JPEG), Ctrl/Opt+W WiFi config and Ctrl/Opt+S saved list, scan fix.
 
